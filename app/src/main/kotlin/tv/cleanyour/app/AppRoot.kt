@@ -393,6 +393,14 @@ fun AppRoot(graph: AppGraph, start: Dest, onExit: () -> Unit) {
             details = details, onDetails = { collectDetails(it) },
             // 0.4.8: "Enter the TV's address" on the step: the wait tries the typed address with the known-TV rules.
             onAddress = { text -> reach.tvIdOrNull()?.let { graph.access.tryAddress(it, text) } ?: false })
+               if (backStack.size == 1) {
+            androidx.compose.material3.Button(
+                onClick = { context.startActivity(Intent(context, ScreensaverActivity::class.java)) },
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 40.dp, end = 12.dp),
+            ) {
+                androidx.compose.material3.Text("Screensaver")
+            }
+        }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(16.dp))
     }
 }
