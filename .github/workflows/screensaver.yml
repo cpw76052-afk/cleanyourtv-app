@@ -220,7 +220,8 @@ jobs:
             }
           }
           EOF
-      - run: sed -i s/8080/8765/g ss/app/src/main/java/id/tvku/ss/Main.java &&
+      - run: sed -i s/8080/8765/g ss/app/src/main/java/id/tvku/ss/Main.java
+      - run: gradle -p ss assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: screensaver-tv
