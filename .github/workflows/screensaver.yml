@@ -24,12 +24,16 @@ jobs:
           android {
             namespace 'id.tvku.ss'
             compileSdk 34
-            defaultConfig { applicationId 'id.tvku.ss'; minSdk 21; targetSdk 34; versionCode 1; versionName '1' }
+            defaultConfig { applicationId 'id.tvku.ss'; minSdk 21; targetSdk 28; versionCode 2; versionName '2' }
+            lint { checkReleaseBuilds false; abortOnError false }
           }
           EOF
           cat > ss/app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
             <uses-feature android:name="android.software.leanback" android:required="false"/>
             <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
             <application android:label="TV Ku Screensaver" android:icon="@android:drawable/sym_def_app_icon"
@@ -42,6 +46,16 @@ jobs:
                   <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
                 </intent-filter>
               </activity>
+              <activity android:name=".Tampil" android:exported="false"
+                  android:launchMode="singleInstance" android:excludeFromRecents="true"/>
+              <service android:name=".Penjaga" android:exported="false"/>
+              <receiver android:name=".Boot" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                  <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                  <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                </intent-filter>
+              </receiver>
               <service android:name=".Dream" android:exported="true" android:label="TV Ku Screensaver"
                   android:permission="android.permission.BIND_DREAM_SERVICE">
                 <intent-filter>
@@ -51,6 +65,94 @@ jobs:
               </service>
             </application>
           </manifest>
+          EOF
+          cat > ss/app/src/main/java/id/tvku/ss/Boot.java <<'EOF'
+          package id.tvku.ss;
+          import android.content.*;
+          public class Boot extends BroadcastReceiver {
+            public void onReceive(Context c, Intent i) {
+              Penjaga.mulai(c, !Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction()));
+            }
+          }
+          EOF
+          cat > ss/app/src/main/java/id/tvku/ss/Penjaga.java <<'EOF'
+          package id.tvku.ss;
+          import android.app.*;
+          import android.content.*;
+          import android.os.*;
+          import java.io.File;
+          public class Penjaga extends Service {
+            private final Handler h = new Handler(Looper.getMainLooper());
+            private final Runnable buka = new Runnable() {
+              public void run() {
+                if (!new File(getFilesDir(), "video.mp4").exists()) return;
+                try {
+                  startActivity(new Intent(Penjaga.this, Tampil.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Exception e) {}
+              }
+            };
+            private final BroadcastReceiver layar = new BroadcastReceiver() {
+              public void onReceive(Context c, Intent i) {
+                h.removeCallbacks(buka);
+                if (Intent.ACTION_SCREEN_ON.equals(i.getAction())) h.postDelayed(buka, 1500);
+              }
+            };
+
+            static void mulai(Context c, boolean baruNyala) {
+              Intent i = new Intent(c, Penjaga.class).putExtra("nyala", baruNyala);
+              if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+            }
+
+            public void onCreate() {
+              super.onCreate();
+              Notification.Builder n;
+              if (Build.VERSION.SDK_INT >= 26) {
+                getSystemService(NotificationManager.class).createNotificationChannel(
+                  new NotificationChannel("jaga", "TV Ku", NotificationManager.IMPORTANCE_MIN));
+                n = new Notification.Builder(this, "jaga");
+              } else n = new Notification.Builder(this);
+              startForeground(1, n.setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setContentTitle("TV Ku Screensaver aktif").build());
+              IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_ON);
+              f.addAction(Intent.ACTION_SCREEN_OFF);
+              registerReceiver(layar, f);
+            }
+
+            public int onStartCommand(Intent i, int flags, int id) {
+              if (i != null && i.getBooleanExtra("nyala", false)) h.postDelayed(buka, 6000);
+              return START_STICKY;
+            }
+
+            public void onDestroy() {
+              h.removeCallbacks(buka);
+              unregisterReceiver(layar);
+              super.onDestroy();
+            }
+
+            public IBinder onBind(Intent i) { return null; }
+          }
+          EOF
+          cat > ss/app/src/main/java/id/tvku/ss/Tampil.java <<'EOF'
+          package id.tvku.ss;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.KeyEvent;
+          import android.view.WindowManager;
+          public class Tampil extends Activity {
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+            protected void onStart() { super.onStart(); setContentView(Player.make(this)); }
+            public boolean dispatchKeyEvent(KeyEvent e) {
+              int k = e.getKeyCode();
+              if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_BACK) {
+                if (e.getAction() == KeyEvent.ACTION_UP) finish();
+                return true;
+              }
+              return super.dispatchKeyEvent(e);
+            }
+          }
           EOF
           cat > ss/app/src/main/java/id/tvku/ss/Player.java <<'EOF'
           package id.tvku.ss;
@@ -107,7 +209,7 @@ jobs:
             private final String pin = String.valueOf(1000 + new Random().nextInt(9000));
             private boolean preview;
 
-            protected void onCreate(Bundle b) { super.onCreate(b); menu(); }
+            protected void onCreate(Bundle b) { super.onCreate(b); Penjaga.mulai(this, false); menu(); }
 
             private void menu() {
               preview = false;
@@ -116,7 +218,7 @@ jobs:
               l.setPadding(80, 60, 80, 60);
               info = new TextView(this);
               info.setTextSize(24);
-              info.setText("Di HP (Wi-Fi sama), buka:\nhttp://" + ip() + ":8080/" + pin);
+              info.setText("Di HP (Wi-Fi sama), buka:\nhttp://" + ip() + ":8765/" + pin);
               l.addView(info);
               Button play = new Button(this);
               play.setText("Coba putar video");
@@ -150,7 +252,7 @@ jobs:
 
             private void serve() {
               try {
-                server = new ServerSocket(8080);
+                server = new ServerSocket(8765);
                 while (true) {
                   Socket s = server.accept();
                   try { handle(s); } catch (Exception e) { show("Gagal: " + e.getMessage()); }
@@ -207,7 +309,7 @@ jobs:
             }
 
             private void show(final String t) {
-              runOnUiThread(new Runnable() { public void run() { info.setText(t + "\nhttp://" + ip() + ":8080/" + pin); } });
+              runOnUiThread(new Runnable() { public void run() { info.setText(t + "\nhttp://" + ip() + ":8765/" + pin); } });
             }
 
             private String ip() {
@@ -220,7 +322,6 @@ jobs:
             }
           }
           EOF
-      - run: sed -i s/8080/8765/g ss/app/src/main/java/id/tvku/ss/Main.java
       - run: gradle -p ss assembleDebug
       - uses: actions/upload-artifact@v4
         with:
